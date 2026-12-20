@@ -1,0 +1,101 @@
+services:
+  gateway:
+    build:
+      context: .
+      args:
+        SERVICE: gateway
+    environment:
+      ORDERS_URL: http://orders:8081
+      PAYMENTS_URL: http://payments:8082
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  orders:
+    build:
+      context: .
+      args:
+        SERVICE: orders
+    restart: unless-stopped
+    environment:
+      GIN_MODE: release
+      DATABASE_URL: postgres://orders:orders_local@orders-db:5432/orders?sslmode=disable
+      AMQP_URL: amqp://market:market_local@rabbitmq:5672/
+    depends_on:
+      orders-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  payments:
+    build:
+      context: .
+      args:
+        SERVICE: payments
+    restart: unless-stopped
+    environment:
+      GIN_MODE: release
+      DATABASE_URL: postgres://payments:payments_local@payments-db:5432/payments?sslmode=disable
+      AMQP_URL: amqp://market:market_local@rabbitmq:5672/
+    depends_on:
+      payments-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+
+  orders-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders_local
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "orders", "-d", "orders"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+
+  payments-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments_local
+    volumes:
+      - payments-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "payments", "-d", "payments"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+
+  rabbitmq:
+    image: rabbitmq:4.2-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: market
+      RABBITMQ_DEFAULT_PASS: market_local
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  orders-data:
+  payments-data:
+  rabbitmq-data:

@@ -1,0 +1,603 @@
+{
+  "info": {
+    "name": "ВышМаркет",
+    "description": "Сценарий для Collection Runner. Выполните запросы по порядку. Первый запрос выбирает новые идентификаторы покупателей, а запросы статуса ждут окончания оплаты.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "user_id",
+      "value": ""
+    },
+    {
+      "key": "other_user_id",
+      "value": ""
+    },
+    {
+      "key": "paid_order_id",
+      "value": ""
+    },
+    {
+      "key": "declined_order_id",
+      "value": ""
+    },
+    {
+      "key": "missing_account_order_id",
+      "value": ""
+    },
+    {
+      "key": "poll_attempts",
+      "value": "0"
+    }
+  ],
+  "item": [
+    {
+      "name": "Проверить Gateway и выбрать нового пользователя",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/health"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const suffix = pm.variables.replaceIn('{{$guid}}');",
+              "pm.collectionVariables.set('user_id', 'buyer-' + suffix);",
+              "pm.collectionVariables.set('other_user_id', 'other-' + suffix);",
+              "pm.collectionVariables.set('poll_attempts', 0);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Создать счёт",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/accounts",
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+              "if (pm.response.code < 300) {",
+              "    pm.test('Баланс и владелец', () => {",
+              "        const account = pm.response.json();",
+              "        pm.expect(account.user_id).to.eql(pm.collectionVariables.get('user_id'));",
+              "        pm.expect(account.balance).to.eql(0);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Повторно создать счёт",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/accounts",
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Пополнить счёт",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/accounts/top-up",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"amount\": 10000}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code < 300) {",
+              "    pm.test('Баланс и владелец', () => {",
+              "        const account = pm.response.json();",
+              "        pm.expect(account.user_id).to.eql(pm.collectionVariables.get('user_id'));",
+              "        pm.expect(account.balance).to.eql(10000);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Проверить отказ при нулевой сумме заказа",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"amount\":0}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+              "pm.test('Некорректная сумма', () => pm.expect(pm.response.json().code).to.eql('invalid_amount'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Оформить заказ на 3500",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"amount\": 3500, \"description\": \"Термокружка\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+              "if (pm.response.code === 202) {",
+              "    const order = pm.response.json();",
+              "    pm.test('Новый заказ', () => {",
+              "        pm.expect(order.id).to.be.a('string');",
+              "        pm.expect(order.status).to.eql('NEW');",
+              "        pm.expect(order.amount).to.eql(3500);",
+              "    });",
+              "    pm.collectionVariables.set('paid_order_id', order.id);",
+              "    pm.collectionVariables.set('poll_attempts', 0);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Дождаться успешной оплаты",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/orders/{{paid_order_id}}",
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          }
+        ],
+        "description": "Collection Runner повторяет запрос, пока статус NEW. При ручном запуске повторите GET, пока заказ не завершится."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (Number(pm.collectionVariables.get('poll_attempts')) > 0) {",
+              "    setTimeout(() => {}, 350);",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "    const order = pm.response.json();",
+              "    const attempts = Number(pm.collectionVariables.get('poll_attempts') || 0);",
+              "    if (order.status === 'NEW' && attempts < 60) {",
+              "        pm.collectionVariables.set('poll_attempts', attempts + 1);",
+              "        pm.execution.setNextRequest(pm.info.requestId);",
+              "    } else {",
+              "        pm.collectionVariables.set('poll_attempts', 0);",
+              "        pm.test('Терминальный статус и результат оплаты', () => {",
+              "            pm.expect(order.status).to.eql('FINISHED');",
+              "            pm.expect(order.failure_reason).to.be.undefined;",
+              "        });",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Оформить заказ на 7000",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"amount\": 7000, \"description\": \"Толстовка\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+              "if (pm.response.code === 202) {",
+              "    const order = pm.response.json();",
+              "    pm.test('Новый заказ', () => {",
+              "        pm.expect(order.id).to.be.a('string');",
+              "        pm.expect(order.status).to.eql('NEW');",
+              "        pm.expect(order.amount).to.eql(7000);",
+              "    });",
+              "    pm.collectionVariables.set('declined_order_id', order.id);",
+              "    pm.collectionVariables.set('poll_attempts', 0);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Дождаться отказа по балансу",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/orders/{{declined_order_id}}",
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          }
+        ],
+        "description": "Collection Runner повторяет запрос, пока статус NEW. При ручном запуске повторите GET, пока заказ не завершится."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (Number(pm.collectionVariables.get('poll_attempts')) > 0) {",
+              "    setTimeout(() => {}, 350);",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "    const order = pm.response.json();",
+              "    const attempts = Number(pm.collectionVariables.get('poll_attempts') || 0);",
+              "    if (order.status === 'NEW' && attempts < 60) {",
+              "        pm.collectionVariables.set('poll_attempts', attempts + 1);",
+              "        pm.execution.setNextRequest(pm.info.requestId);",
+              "    } else {",
+              "        pm.collectionVariables.set('poll_attempts', 0);",
+              "        pm.test('Терминальный статус и результат оплаты', () => {",
+              "            pm.expect(order.status).to.eql('CANCELLED');",
+              "            pm.expect(order.failure_reason).to.eql('insufficient_funds');",
+              "        });",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Оформить заказ без счёта",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"amount\": 100, \"description\": \"Блокнот\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{other_user_id}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+              "if (pm.response.code === 202) {",
+              "    const order = pm.response.json();",
+              "    pm.test('Новый заказ', () => {",
+              "        pm.expect(order.id).to.be.a('string');",
+              "        pm.expect(order.status).to.eql('NEW');",
+              "        pm.expect(order.amount).to.eql(100);",
+              "    });",
+              "    pm.collectionVariables.set('missing_account_order_id', order.id);",
+              "    pm.collectionVariables.set('poll_attempts', 0);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Дождаться отказа по отсутствию счёта",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/orders/{{missing_account_order_id}}",
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{other_user_id}}",
+            "type": "text"
+          }
+        ],
+        "description": "Collection Runner повторяет запрос, пока статус NEW. При ручном запуске повторите GET, пока заказ не завершится."
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (Number(pm.collectionVariables.get('poll_attempts')) > 0) {",
+              "    setTimeout(() => {}, 350);",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "    const order = pm.response.json();",
+              "    const attempts = Number(pm.collectionVariables.get('poll_attempts') || 0);",
+              "    if (order.status === 'NEW' && attempts < 60) {",
+              "        pm.collectionVariables.set('poll_attempts', attempts + 1);",
+              "        pm.execution.setNextRequest(pm.info.requestId);",
+              "    } else {",
+              "        pm.collectionVariables.set('poll_attempts', 0);",
+              "        pm.test('Терминальный статус и результат оплаты', () => {",
+              "            pm.expect(order.status).to.eql('CANCELLED');",
+              "            pm.expect(order.failure_reason).to.eql('account_not_found');",
+              "        });",
+              "    }",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Проверить остаток 6500",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/accounts/balance",
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code < 300) {",
+              "    pm.test('Баланс и владелец', () => {",
+              "        const account = pm.response.json();",
+              "        pm.expect(account.user_id).to.eql(pm.collectionVariables.get('user_id'));",
+              "        pm.expect(account.balance).to.eql(6500);",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Получить список своих заказов",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/orders",
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{user_id}}",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) {",
+              "    pm.test('Два заказа покупателя в итоговых статусах', () => {",
+              "        const orders = pm.response.json();",
+              "        pm.expect(orders).to.have.lengthOf(2);",
+              "        const statuses = Object.fromEntries(orders.map(order => [order.id, order.status]));",
+              "        pm.expect(statuses[pm.collectionVariables.get('paid_order_id')]).to.eql('FINISHED');",
+              "        pm.expect(statuses[pm.collectionVariables.get('declined_order_id')]).to.eql('CANCELLED');",
+              "    });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Запросить чужой заказ",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/orders/{{paid_order_id}}",
+        "header": [
+          {
+            "key": "X-User-ID",
+            "value": "{{other_user_id}}",
+            "type": "text"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
